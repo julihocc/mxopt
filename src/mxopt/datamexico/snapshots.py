@@ -167,14 +167,20 @@ def write_dataset_manifest(
     dataset_id: str,
     version: str,
     remote_info: dict[str, Any] | None = None,
+    base_dir: Path | str | None = None,
 ) -> dict[str, Any]:
-    """Create a reproducible SHA-256 manifest for Hugging Face / Zenodo / GitHub Releases."""
+    """Create a reproducible SHA-256 manifest with portable relative paths."""
+    base_resolved = Path(base_dir).resolve() if base_dir is not None else None
     entries: list[dict[str, Any]] = []
     for f in files:
         p = Path(f)
+        if base_resolved is not None:
+            rel_path = p.resolve().relative_to(base_resolved).as_posix()
+        else:
+            rel_path = p.name
         entries.append(
             {
-                "path": p.as_posix(),
+                "path": rel_path,
                 "bytes": int(p.stat().st_size),
                 "sha256": sha256_file(p),
             }
@@ -189,3 +195,53 @@ def write_dataset_manifest(
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
     return payload
+
+
+def sync_dataset_manifest(
+    manifest_path: Path | str,
+    target_dir: Path | str | None = None,
+    verify_sha256: bool = True,
+    force: bool = False,
+) -> dict[str, str]:
+    """Hydrate missing or mismatched dataset files from Hugging Face Datasets using a SHA-256 manifest."""
+    m_path = Path(manifest_path).resolve()
+    payload = json.loads(m_path.read_text(encoding="utf-8"))
+    dest_root = Path(target_dir).resolve() if target_dir is not None else m_path.parent
+    remote = payload.get("remote") or {}
+    repo_id = remote.get("repo_id") or payload.get("dataset_id")
+
+    statuses: dict[str, str] = {}
+    for entry in payload.get("files", []):
+        raw_path = entry["path"]
+        rel_path = Path(raw_path).name if Path(raw_path).is_absolute() else raw_path
+        dest = dest_root / rel_path
+        expected = entry.get("sha256")
+
+        if dest.exists() and not force:
+            if not verify_sha256 or not expected:
+                statuses[rel_path] = "local_verified"
+                continue
+            if sha256_file(dest).lower() == expected.lower():
+                statuses[rel_path] = "local_verified"
+                continue
+
+        if not repo_id:
+            raise ValueError(f"Cannot download '{rel_path}': missing remote.repo_id in {m_path}")
+
+        from huggingface_hub import hf_hub_download
+
+        downloaded = Path(
+            hf_hub_download(
+                repo_id=repo_id,
+                filename=rel_path,
+                repo_type="dataset",
+                force_download=force,
+            )
+        )
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(downloaded.read_bytes())
+        if verify_sha256:
+            _verify_sha256(dest, expected)
+        statuses[rel_path] = "huggingface_hub"
+
+    return statuses

@@ -7,6 +7,7 @@ from mxopt.datamexico.snapshots import (
     audit_geo_completeness,
     load_or_fetch,
     sha256_file,
+    sync_dataset_manifest,
     write_dataset_manifest,
 )
 
@@ -18,6 +19,7 @@ __all__ = [
     "audit_geo_completeness",
     "load_or_fetch",
     "sha256_file",
+    "sync_dataset_manifest",
     "to_indexed_parameter",
     "to_matrix",
     "write_dataset_manifest",

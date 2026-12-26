@@ -9,6 +9,7 @@ from pathlib import Path
 
 from mxopt.audit.repo_audit import audit_repository
 from mxopt.datamexico.client import DataMexicoClient
+from mxopt.datamexico.snapshots import sync_dataset_manifest
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -37,6 +38,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_audit = sub.add_parser("audit", help="Run portable-path and README transparency audit.")
     p_audit.add_argument("root", nargs="?", default=".", help="Repository root directory.")
+
+    p_sync = sub.add_parser("sync", help="Hydrate dataset files from Hugging Face using a SHA-256 manifest.")
+    p_sync.add_argument("manifest", help="Path to datasets.json manifest.")
+    p_sync.add_argument("--out", default=None, help="Target directory (defaults to manifest parent directory).")
+    p_sync.add_argument("--force", action="store_true", help="Force re-download from Hugging Face Datasets.")
 
     return parser
 
@@ -90,6 +96,15 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"[ERROR] {err}")
             return 1
         print("AUDIT PASSED")
+        return 0
+
+    if args.command == "sync":
+        statuses = sync_dataset_manifest(
+            manifest_path=Path(args.manifest),
+            target_dir=Path(args.out) if args.out else None,
+            force=args.force,
+        )
+        print(json.dumps(statuses, indent=2, ensure_ascii=False))
         return 0
 
     return 1
